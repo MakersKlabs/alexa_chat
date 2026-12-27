@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "alexa-interfono"
+version = "0.1.0"
+description = "Interfono da scrivania per Amazon Echo (annunci TTS + rilevamento annunci in arrivo)"
+requires-python = ">=3.11"
+dependencies = ["alexapy>=1.41.0"]
+
+[project.scripts]
+alexa-interfono = "alexa_interfono.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "PIE"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402", "B011"]

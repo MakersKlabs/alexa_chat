@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Interfono Alexa
+GenericName=Interfono per Amazon Echo
+Comment=Usa un Amazon Echo come interfono con il piano di sopra
+Exec=@EXEC@
+Icon=org.klabs.AlexaInterfono
+Terminal=false
+Categories=Network;GTK;
+Keywords=alexa;echo;interfono;annuncio;citofono;drop in;
+StartupNotify=true
+StartupWMClass=org.klabs.AlexaInterfono
+SingleMainWindow=true
+X-GNOME-UsesNotifications=true
