@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import stat
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -279,6 +281,86 @@ class VoiceSearchTests(unittest.TestCase):
     def test_nessuna_voce(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(audio.find_voice("it", None, [Path(tmp)]))
+
+
+class ConfigSecurityTests(unittest.TestCase):
+    def test_permessi_cartelle_e_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "cfg"
+            cfg = Config(base)
+            self.assertEqual(stat.S_IMODE(base.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE((base / "cookies").stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE((base / "cache").stat().st_mode), 0o700)
+            cfg.update(email="a@b.it")
+            self.assertEqual(stat.S_IMODE((base / "config.json").stat().st_mode), 0o600)
+
+    def test_segreti_senza_portachiavi_restano_nel_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Config(Path(tmp))
+            with mock.patch(
+                "alexa_interfono.config.secretstore.available", return_value=False
+            ):
+                in_keyring = cfg.save_secrets("a@b.it", "pw", "otp", True)
+            self.assertFalse(in_keyring)
+            self.assertEqual(cfg["password"], "pw")
+            self.assertEqual(cfg["otp_secret"], "otp")
+            self.assertFalse(cfg["secrets_in_keyring"])
+            with mock.patch(
+                "alexa_interfono.config.secretstore.available", return_value=False
+            ):
+                cfg.save_secrets("a@b.it", "pw", "otp", False)
+            self.assertEqual(cfg["password"], "")
+            self.assertEqual(cfg["otp_secret"], "")
+
+    def test_segreti_nel_portachiavi_non_su_disco(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Config(Path(tmp))
+            cfg.update(email="a@b.it")
+            stored = {}
+
+            def fake_store(email, password=None, otp=None):
+                stored.update(password=password, otp=otp)
+                return True
+
+            with (
+                mock.patch(
+                    "alexa_interfono.config.secretstore.available", return_value=True
+                ),
+                mock.patch(
+                    "alexa_interfono.config.secretstore.store", side_effect=fake_store
+                ),
+            ):
+                in_keyring = cfg.save_secrets("a@b.it", "pw", "otp", True)
+            self.assertTrue(in_keyring)
+            self.assertEqual(cfg["password"], "")
+            self.assertEqual(cfg["otp_secret"], "")
+            self.assertTrue(cfg["secrets_in_keyring"])
+            self.assertEqual(stored, {"password": "pw", "otp": "otp"})
+            with mock.patch(
+                "alexa_interfono.config.secretstore.load", return_value=("pw", "otp")
+            ):
+                self.assertEqual(cfg.effective_secrets(), ("pw", "otp"))
+
+    def test_migrazione_segreti_in_portachiavi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Config(Path(tmp))
+            cfg.update(email="a@b.it", password="pw", otp_secret="otp")
+            with (
+                mock.patch(
+                    "alexa_interfono.config.secretstore.available", return_value=True
+                ),
+                mock.patch(
+                    "alexa_interfono.config.secretstore.store", return_value=True
+                ),
+            ):
+                self.assertTrue(cfg.migrate_secrets_to_keyring())
+            self.assertEqual(cfg["password"], "")
+            self.assertEqual(cfg["otp_secret"], "")
+            self.assertTrue(cfg["secrets_in_keyring"])
+            # Su disco non ci sono più segreti in chiaro
+            raw = (Path(tmp) / "config.json").read_text()
+            self.assertNotIn('"pw"', raw)
+            self.assertNotIn('"otp"', raw)
 
 
 class TrayMenuTests(unittest.TestCase):

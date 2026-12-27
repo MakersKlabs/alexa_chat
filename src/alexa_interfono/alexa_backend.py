@@ -11,6 +11,7 @@ import base64
 import contextlib
 import json
 import logging
+import os
 import secrets
 import time
 from dataclasses import dataclass
@@ -44,7 +45,7 @@ _ECHO_FAMILIES = {
 
 _NOISE_UTTERANCES = {"DEVICE_ARBITRATION", "ASR_TIMEOUT", "WAKE_WORD_ONLY", "ROUTINES_3P"}
 
-PROXY_TIMEOUT = 600.0
+PROXY_TIMEOUT = 240.0
 
 
 @dataclass
@@ -196,10 +197,16 @@ class AlexaBackend:
             log.warning("Ripristino cookie fallito: %s", ex)
 
     # -- log dettagliato di alexapy durante la verifica -------------------
+    @staticmethod
+    def _verify_log_path(config: Config) -> Path:
+        return Path(config.dir) / "login-debug.log"
+
     def _attach_verify_log(self) -> tuple[logging.Handler, int] | None:
         try:
-            path = Path(self.config.dir) / "login-debug.log"
+            path = self._verify_log_path(self.config)
             handler = logging.FileHandler(path, mode="w", encoding="utf-8")
+            with contextlib.suppress(OSError):
+                os.chmod(path, 0o600)
             handler.setLevel(logging.DEBUG)
             handler.setFormatter(
                 logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -396,6 +403,7 @@ class AlexaBackend:
         if login is None:
             return False
         debug_info = self._attach_verify_log() if verbose else None
+        verified = False
         try:
             if not login.refresh_token and (login.authorization_code or login.access_token):
                 log.info("Registrazione del dispositivo virtuale su Amazon…")
@@ -441,10 +449,15 @@ class AlexaBackend:
                 return False
             await login.finalize_login()
             self._persist_session()
+            verified = True
             log.info("Sessione verificata e salvata")
             return True
         finally:
             self._detach_verify_log(debug_info)
+            if verified:
+                # Il log di verifica serve solo in caso di problemi.
+                with contextlib.suppress(OSError):
+                    self._verify_log_path(self.config).unlink()
 
     # -- connessione -------------------------------------------------------
     async def connect(self) -> bool:
@@ -458,11 +471,12 @@ class AlexaBackend:
             return False
         if self.login and not self.login.session.closed:
             await self.close()
+        password, otp_secret = self.config.effective_secrets()
         self.login = self._make_login(
             self.config.get("email", ""),
-            self.config.get("password", ""),
+            password,
             self.config.get("url", "amazon.it"),
-            self.config.get("otp_secret", ""),
+            otp_secret,
         )
         self._restore_pending_cookies(self.login)
         oauth = self.config.get("oauth") or {}
@@ -713,7 +727,7 @@ class AlexaBackend:
             raise NotLoggedInError()
         device = self._find_device(serial)
         api = self._api_for(device)
-        log.info("Invio annuncio a %s: %r", device.name, text)
+        log.info("Invio annuncio a %s (%d caratteri)", device.name, len(text))
         await api.send_announcement(
             text,
             method="all",

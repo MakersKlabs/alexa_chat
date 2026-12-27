@@ -36,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     config = Config()
     setup_logging(config.dir, debug=args.debug)
     log.info("Avvio Interfono Alexa %s (config: %s)", __version__, config.dir)
+    if config.migrate_secrets_to_keyring():
+        log.info("Password/chiave 2FA spostate nel portachiavi di sistema")
 
     import gi
 

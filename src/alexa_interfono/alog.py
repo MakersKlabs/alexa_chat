@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import logging.handlers
+import os
 import sys
 from pathlib import Path
 
@@ -19,6 +21,10 @@ def setup_logging(config_dir: Path, debug: bool = False) -> None:
     file_handler = logging.handlers.RotatingFileHandler(
         logfile, maxBytes=512_000, backupCount=2, encoding="utf-8"
     )
+    for candidate in (logfile, Path(f"{logfile}.1"), Path(f"{logfile}.2")):
+        with contextlib.suppress(OSError):
+            if candidate.exists():
+                os.chmod(candidate, 0o600)
     file_handler.setFormatter(
         logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     )
@@ -33,3 +39,10 @@ def setup_logging(config_dir: Path, debug: bool = False) -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     logging.getLogger("asyncio").setLevel(logging.WARNING)
+    # Il log accessi del proxy di login contiene URL/query Amazon: mai su file.
+    logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
+    logging.getLogger("aiohttp.server").setLevel(logging.WARNING)
+    for candidate in (logfile, Path(f"{logfile}.1"), Path(f"{logfile}.2")):
+        with contextlib.suppress(OSError):
+            if candidate.exists():
+                os.chmod(candidate, 0o600)

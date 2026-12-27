@@ -302,7 +302,7 @@ class SetupPage(Gtk.Stack):
         email = cfg.get("email") or ""
         if email:
             self.email_entry.set_text(str(email))
-        otp = cfg.get("otp_secret") or ""
+        _password, otp = cfg.effective_secrets()
         if otp:
             self.otp_entry.set_text(str(otp))
         self.remember_switch.set_active(bool(cfg.get("remember_password")))

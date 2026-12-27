@@ -190,14 +190,9 @@ class Runtime:
     def _save_login_fields(
         self, email: str, password: str, url: str, otp_secret: str, remember: bool
     ) -> None:
-        values = {
-            "email": email,
-            "url": url,
-            "otp_secret": otp_secret,
-            "remember_password": bool(remember),
-            "password": password if remember else "",
-        }
-        self.config.update(**values)
+        """Salva i dati di accesso: password/TOTP nel portachiavi se possibile."""
+        self.config.update(email=email, url=url, remember_password=bool(remember))
+        self.config.save_secrets(email, password, otp_secret, bool(remember))
 
     def login_with_credentials(
         self, email: str, password: str, url: str, otp_secret: str, remember: bool
@@ -423,7 +418,11 @@ class Runtime:
                 ts_ms=ev.ts_ms,
                 serial=ev.serial,
             )
-            log.info("In arrivo (%s): %s", incoming.kind, incoming.raw_summary)
+            log.info(
+                "In arrivo (%s) · %d caratteri",
+                incoming.kind,
+                len(incoming.text or incoming.raw_summary),
+            )
             self.emit("incoming", incoming.to_dict())
 
         del self._seen[: max(0, len(self._seen) - MAX_SEEN)]

@@ -11,6 +11,8 @@ import uuid as uuidlib
 from pathlib import Path
 from typing import Any
 
+from . import secretstore
+
 CONFIG_DIR = Path(
     os.environ.get("ALEXA_INTERFONO_CONFIG_DIR")
     or (Path.home() / ".config" / "alexa-interfono")
@@ -59,6 +61,7 @@ DEFAULTS: dict[str, Any] = {
     "autostart": False,
     "last_history_ts": 0,
     "remember_password": False,
+    "secrets_in_keyring": False,
     "config_version": 3,
 }
 
@@ -68,8 +71,12 @@ class Config:
 
     def __init__(self, directory: Path | None = None) -> None:
         self.dir = Path(directory) if directory else CONFIG_DIR
-        self.dir.mkdir(parents=True, exist_ok=True)
-        (self.dir / "cookies").mkdir(exist_ok=True)
+        self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        (self.dir / "cookies").mkdir(exist_ok=True, mode=0o700)
+        (self.dir / "cache").mkdir(exist_ok=True, mode=0o700)
+        for folder in (self.dir, self.dir / "cookies", self.dir / "cache"):
+            with contextlib.suppress(OSError):
+                os.chmod(folder, 0o700)
         self.path = self.dir / "config.json"
         self._lock = threading.RLock()
         self._data: dict[str, Any] = copy.deepcopy(DEFAULTS)
@@ -102,6 +109,8 @@ class Config:
         with self._lock:
             if not self.path.exists():
                 return
+            with contextlib.suppress(OSError):
+                os.chmod(self.path, 0o600)
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -178,8 +187,60 @@ class Config:
 
     def cookie_dir(self) -> Path:
         path = self.dir / "cookies"
-        path.mkdir(exist_ok=True)
+        path.mkdir(exist_ok=True, mode=0o700)
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o700)
         return path
+
+    # -- segreti nel portachiavi ------------------------------------------
+    def effective_secrets(self) -> tuple[str, str]:
+        """(password, chiave TOTP): dal portachiavi se attivo, altrimenti dal file."""
+        password = str(self.get("password") or "")
+        otp = str(self.get("otp_secret") or "")
+        email = str(self.get("email") or "")
+        if self.get("secrets_in_keyring") and email:
+            kb_password, kb_otp = secretstore.load(email)
+            password = kb_password or password
+            otp = kb_otp or otp
+        return password, otp
+
+    def migrate_secrets_to_keyring(self) -> bool:
+        """Sposta password/TOTP eventualmente salvati in chiaro nel portachiavi."""
+        with self._lock:
+            email = str(self._data.get("email") or "")
+            password = str(self._data.get("password") or "")
+            otp = str(self._data.get("otp_secret") or "")
+            if not email or not (password or otp):
+                return False
+            if not secretstore.available():
+                return False
+            if not secretstore.store(email, password=password, otp=otp):
+                return False
+            self._data["password"] = ""
+            self._data["otp_secret"] = ""
+            self._data["secrets_in_keyring"] = True
+            self.save()
+            return True
+
+    def save_secrets(self, email: str, password: str, otp: str, remember: bool) -> bool:
+        """Salva (o dimentica) password/TOTP: portachiavi se possibile, altrimenti file."""
+        in_keyring = False
+        if remember and email and secretstore.available():
+            in_keyring = secretstore.store(email, password=password, otp=otp)
+        if remember and not in_keyring:
+            self._data["password"] = password
+            self._data["otp_secret"] = otp
+        elif not remember:
+            self._data["password"] = ""
+            self._data["otp_secret"] = ""
+            if email and secretstore.available():
+                secretstore.clear(email)
+        elif in_keyring:
+            self._data["password"] = ""
+            self._data["otp_secret"] = ""
+        self._data["secrets_in_keyring"] = in_keyring
+        self.save()
+        return in_keyring
 
     def has_credentials(self) -> bool:
         with self._lock:
@@ -197,6 +258,10 @@ class Config:
     def clear_session(self) -> None:
         """Dimentica cookie, token e dispositivi (tiene le preferenze)."""
         with self._lock:
+            email = str(self._data.get("email") or "")
+            if self._data.get("secrets_in_keyring") and email:
+                secretstore.clear(email)
+            self._data["secrets_in_keyring"] = False
             self._data["oauth"] = {}
             self._data["pending_cookies"] = []
             self._data["last_history_ts"] = 0

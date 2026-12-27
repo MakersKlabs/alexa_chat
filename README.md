@@ -177,8 +177,36 @@ Struttura: `src/alexa_interfono/` (`config.py`, `intercom.py` logica pura,
 `alexa_backend.py` wrapper alexapy, `runtime.py` thread asyncio/poller, `ui/` finestra
 GTK, `audio.py`, `autostart.py`), `data/` desktop file e icone, `scripts/` installazione.
 
-## Privacy
+## Sicurezza e privacy
 
-Email, cookie di sessione Amazon, token e cronologia locale sono salvati solo in
-`~/.config/alexa-interfono/` (file `config.json` con permessi `0600`). I messaggi
-transitano comunque dai server Amazon, come per qualunque comando rivolto all'Echo.
+**Cosa viene salvato sul PC** (tutto in `~/.config/alexa-interfono/`, cartella `0700`):
+
+| Dato | Dove | Permessi |
+|---|---|---|
+| Email, marketplace, uuid del device virtuale, stato (`last_history_ts`), preferenze | `config.json` | `0600` |
+| Token OAuth (`refresh_token`, `access_token`, `mac_dms`) e cookie temporanei del login | `config.json` (`oauth`, `pending_cookies`) | `0600` |
+| Cookie di sessione Amazon | `cookies/*.cookies` | `0600` |
+| Password Amazon e chiave TOTP (solo se «Ricorda la password») | **GNOME Keyring** via libsecret; in mancanza, `config.json` | keyring / `0600` |
+| Log diagnostici (`app.log`, ruotato; `login-debug.log` solo durante la verifica e cancellato se riesce) | cartella config | `0600` |
+
+- I **testi dei messaggi** (inviati e ricevuti) non vengono scritti su disco: restano
+  in memoria nella finestra e non compaiono nei log (solo tipo e numero di caratteri).
+- **Connessioni**: solo HTTPS verso Amazon (verifica certificati di default). L'unica
+  porta in ascolto è il **proxy di login temporaneo** su `127.0.0.1` (porta casuale,
+  timeout 4 minuti, chiuso subito dopo il login). Durante il login un processo locale
+  potrebbe raggiungere quella porta e usare la sessione in corso: non esporre mai il
+  proxy in rete e completa il login subito.
+- **Amazon**: annunci e frasi vocali transitano e sono conservati dal cloud Amazon
+  (storico voci secondo le impostazioni privacy di Alexa). L'app registra un
+  **dispositivo virtuale** sull'account, visibile in *Dispositivi* nell'app Alexa.
+- **Notifiche**: il testo dei messaggi in arrivo compare nelle notifiche desktop, che
+  GNOME può mostrare sulla schermata di blocco (disattivabile in Impostazioni → Notifiche).
+- **Revoca**: *Disconnetti account* cancella cookie, token e segreti dal portachiavi,
+  ma il dispositivo virtuale e il suo refresh token restano validi lato Amazon finché
+  non lo rimuovi dall'app Alexa (*Dispositivi → Echo e Alexa → rimuovi*) o cambi password.
+- **Limiti**: API non ufficiali (Amazon può romperle o chiedere verifiche), nessuna
+  firma del codice, dipendenze da PyPI (`alexapy`, `aiohttp`, `httpx`, `onnxruntime`,
+  `piper-tts`) e modelli voce da Hugging Face. Non usarlo per comunicazioni sensibili.
+- Chi ha accesso alla tua sessione utente (o alla cartella config) può inviare annunci
+  all'Echo e leggere lo storico voci: `config.json` e i cookie vanno trattati come
+  credenziali.
